@@ -75,7 +75,7 @@ apply_digest() {
 }
 
 : > "$LOG_FILE"
-update_status "Waiting for keystore2..."
+update_status "Waiting for boot_completed and keystore2..."
 
 RESETPROP="$(find_resetprop)"
 if [ -z "$RESETPROP" ]; then
@@ -88,7 +88,16 @@ if [ ! -x "$BIN" ]; then
     exit 1
 fi
 
-# Wait for keystore2 binder service (no unlock or launcher wait needed).
+# Wait for sys.boot_completed=1 so system_server and rkpdapp (Remote Key
+# Provisioning) are up on RKP-only Android 14-16 devices. No screen unlock
+# or launcher wait is needed.
+wait_sec=0
+while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$wait_sec" -lt 120 ]; do
+    sleep 1
+    wait_sec=$((wait_sec + 1))
+done
+
+# Wait for keystore2 binder service.
 wait_sec=0
 while [ "$wait_sec" -lt 60 ]; do
     if service check android.system.keystore2.IKeystoreService/default 2>/dev/null | grep -vq "not found"; then
@@ -98,11 +107,12 @@ while [ "$wait_sec" -lt 60 ]; do
     wait_sec=$((wait_sec + 1))
 done
 
-# Query hardware TEE via native libbinder_ndk client (up to 5 attempts).
+# Query hardware TEE via native libbinder_ndk client (up to 30 attempts x 2s = 60s
+# to tolerate transient RKPD startup delays after boot_completed).
 digest=""
 hash_alg=""
 attempt=1
-while [ "$attempt" -le 5 ]; do
+while [ "$attempt" -le 30 ]; do
     out="$("$BIN" --kv 2>>"$LOG_FILE")"
     if [ $? -eq 0 ] && [ -n "$out" ]; then
         digest="$(printf '%s\n' "$out" | sed -n 's/^digest=//p' | head -n 1 | tr 'A-F' 'a-f')"
@@ -114,7 +124,7 @@ while [ "$attempt" -le 5 ]; do
             fi
         fi
     fi
-    log_msg "TEE attempt ${attempt}/5 failed, retrying..."
+    log_msg "TEE attempt ${attempt}/30 failed, retrying..."
     attempt=$((attempt + 1))
     sleep 2
 done

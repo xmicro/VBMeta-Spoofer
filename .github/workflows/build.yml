@@ -62,4 +62,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: VBMeta-Spoofer-module
-          path: dist/VBMeta-Spoofer-*.zip
+          path: dist/stage/
