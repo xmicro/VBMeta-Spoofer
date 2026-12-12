@@ -1,6 +1,7 @@
 #include "keystore_client.hpp"
 
-#include <android/binder_manager.h>
+#include <android/binder_auto_utils.h>
+#include <android/binder_ibinder.h>
 #include <android/binder_status.h>
 
 #include <aidl/android/hardware/security/keymint/Algorithm.h>
@@ -17,6 +18,8 @@
 #include <aidl/android/system/keystore2/KeyDescriptor.h>
 #include <aidl/android/system/keystore2/KeyMetadata.h>
 
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <sys/random.h>
 #include <unistd.h>
 
@@ -24,7 +27,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
-#include <fcntl.h>
+#include <memory>
 #include <sstream>
 #include <thread>
 
@@ -36,6 +39,37 @@ namespace ks2 = ::aidl::android::system::keystore2;
 
 constexpr const char* kKeystore2ServiceName =
     "android.system.keystore2.IKeystoreService/default";
+
+using CheckServiceFn = AIBinder* (*)(const char* instance);
+
+// AServiceManager_checkService is exported by /system/lib64/libbinder_ndk.so on
+// Android 12+ devices, but is omitted from the public NDK sysroot header/stub.
+// Resolve it at runtime from the already-loaded libbinder_ndk.so.
+CheckServiceFn resolve_check_service(std::string* error_out) {
+    void* handle = dlopen("libbinder_ndk.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!handle) {
+        handle = dlopen("libbinder_ndk.so", RTLD_NOW);
+    }
+    if (!handle) {
+        if (error_out) {
+            const char* dlerr = dlerror();
+            *error_out = std::string("dlopen(libbinder_ndk.so) failed: ") +
+                         (dlerr ? dlerr : "unknown error");
+        }
+        return nullptr;
+    }
+
+    auto* fn = reinterpret_cast<CheckServiceFn>(dlsym(handle, "AServiceManager_checkService"));
+    if (!fn) {
+        if (error_out) {
+            const char* dlerr = dlerror();
+            *error_out = std::string("dlsym(AServiceManager_checkService) failed: ") +
+                         (dlerr ? dlerr : "unknown error");
+        }
+        return nullptr;
+    }
+    return fn;
+}
 
 std::vector<uint8_t> generate_challenge() {
     std::vector<uint8_t> buf(32);
@@ -122,9 +156,14 @@ std::string format_status(const ndk::ScopedAStatus& status) {
 }  // namespace
 
 std::optional<AttestationCertResult> fetch_tee_attestation_certificate(std::string* error_out) {
+    auto check_service = resolve_check_service(error_out);
+    if (!check_service) {
+        return std::nullopt;
+    }
+
     ndk::SpAIBinder binder;
     for (int attempt = 0; attempt < 30; ++attempt) {
-        binder.set(AServiceManager_checkService(kKeystore2ServiceName));
+        binder.set(check_service(kKeystore2ServiceName));
         if (binder.get() != nullptr) {
             break;
         }
