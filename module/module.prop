@@ -1,0 +1,6 @@
+id=vbmeta_spoofer
+name=VBMeta Spoofer
+version=v1.0.0
+versionCode=100
+author=VBMeta-Spoofer
+description=Sets ro.boot.vbmeta.digest from native Keystore2 TEE attestation without touching keybox.xml or other VBMeta props.
