@@ -74,8 +74,32 @@ apply_digest() {
     return 0
 }
 
+try_tee_once() {
+    local resetprop_bin="$1"
+    local log_stderr="$2"
+    local out digest hash_alg
+
+    if [ "$log_stderr" = "1" ]; then
+        out="$("$BIN" --kv 2>>"$LOG_FILE")"
+    else
+        out="$("$BIN" --kv 2>/dev/null)"
+    fi
+
+    if [ $? -eq 0 ] && [ -n "$out" ]; then
+        digest="$(printf '%s\n' "$out" | sed -n 's/^digest=//p' | head -n 1 | tr 'A-F' 'a-f')"
+        hash_alg="$(printf '%s\n' "$out" | sed -n 's/^hash_alg=//p' | head -n 1)"
+        if is_valid_digest "$digest"; then
+            [ -z "$hash_alg" ] && { [ "${#digest}" -eq 128 ] && hash_alg="sha512" || hash_alg="sha256"; }
+            if apply_digest "$resetprop_bin" "$digest" "$hash_alg" "TEE"; then
+                return 0
+            fi
+        fi
+    fi
+    return 1
+}
+
 : > "$LOG_FILE"
-update_status "Waiting for boot_completed and keystore2..."
+update_status "Waiting for keystore2..."
 
 RESETPROP="$(find_resetprop)"
 if [ -z "$RESETPROP" ]; then
@@ -88,16 +112,7 @@ if [ ! -x "$BIN" ]; then
     exit 1
 fi
 
-# Wait for sys.boot_completed=1 so system_server and rkpdapp (Remote Key
-# Provisioning) are up on RKP-only Android 14-16 devices. No screen unlock
-# or launcher wait is needed.
-wait_sec=0
-while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$wait_sec" -lt 120 ]; do
-    sleep 1
-    wait_sec=$((wait_sec + 1))
-done
-
-# Wait for keystore2 binder service.
+# Wait for keystore2 binder service first.
 wait_sec=0
 while [ "$wait_sec" -lt 60 ]; do
     if service check android.system.keystore2.IKeystoreService/default 2>/dev/null | grep -vq "not found"; then
@@ -107,22 +122,28 @@ while [ "$wait_sec" -lt 60 ]; do
     wait_sec=$((wait_sec + 1))
 done
 
-# Query hardware TEE via native libbinder_ndk client (up to 30 attempts x 2s = 60s
-# to tolerate transient RKPD startup delays after boot_completed).
-digest=""
-hash_alg=""
+# Fast path: factory-provisioned devices succeed immediately in early boot
+# without waiting for sys.boot_completed=1.
+if try_tee_once "$RESETPROP" 0; then
+    exit 0
+fi
+
+# RKP path: if early probe failed (e.g. com.android.rkpdapp not started yet),
+# wait for sys.boot_completed=1 (no screen unlock or launcher wait needed).
+if [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ]; then
+    log_msg "Early boot probe deferred (likely RKP); waiting for sys.boot_completed=1..."
+    wait_sec=0
+    while [ "$(getprop sys.boot_completed 2>/dev/null)" != "1" ] && [ "$wait_sec" -lt 120 ]; do
+        sleep 1
+        wait_sec=$((wait_sec + 1))
+    done
+fi
+
+# Retry up to 30 x 2s = 60s to tolerate transient RKPD startup delays.
 attempt=1
 while [ "$attempt" -le 30 ]; do
-    out="$("$BIN" --kv 2>>"$LOG_FILE")"
-    if [ $? -eq 0 ] && [ -n "$out" ]; then
-        digest="$(printf '%s\n' "$out" | sed -n 's/^digest=//p' | head -n 1 | tr 'A-F' 'a-f')"
-        hash_alg="$(printf '%s\n' "$out" | sed -n 's/^hash_alg=//p' | head -n 1)"
-        if is_valid_digest "$digest"; then
-            [ -z "$hash_alg" ] && { [ "${#digest}" -eq 128 ] && hash_alg="sha512" || hash_alg="sha256"; }
-            if apply_digest "$RESETPROP" "$digest" "$hash_alg" "TEE"; then
-                exit 0
-            fi
-        fi
+    if try_tee_once "$RESETPROP" 1; then
+        exit 0
     fi
     log_msg "TEE attempt ${attempt}/30 failed, retrying..."
     attempt=$((attempt + 1))
