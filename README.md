@@ -12,8 +12,8 @@ su -c 'echo "prop digest: $(getprop ro.boot.vbmeta.digest)"; echo "prop alg:    
 Do not use with TEESimulator or any similar apps that already spoof verified boot hash (e.g., Tricky Store and OhMyKeymint).
 
 ## Design Goals
-- **No companion APK / no `ForegroundService`**: Eliminates Android 14–16 FGS crashes, launcher-wait loops, screen-unlock delays, and OEM background killers.
-- **Zero overlap**: Sets **only** `ro.boot.vbmeta.digest` (and `ro.boot.vbmeta.hash_alg` if empty) using `resetprop -n`. Does **not** touch `keybox.xml`, `target.txt`, `config.json`, `injector.toml`, `device_state`, or `verifiedbootstate`.
+- **Headless native binary (no companion APK)**: Runs directly at boot over Binder—no app to install, no background service, and no screen unlock required.
+- **Zero overlap**: Sets **only** `ro.boot.vbmeta.digest` (and `ro.boot.vbmeta.hash_alg` if empty) using `resetprop -n`. Never touches `keybox.xml`, other module configs, or other VBMeta/verified-boot properties (`device_state`, `verifiedbootstate`, etc.).
 - **Clean Keystore2 lifecycle**: Connects directly to `android.system.keystore2.IKeystoreService/default`, generates an ephemeral attested EC P-256 key, extracts `RootOfTrust.verifiedBootHash` (OID `1.3.6.1.4.1.11129.2.1.17` → `teeEnforced` → `[704]` → `[3]`), and immediately deletes the key via RAII.
 - **Strict validation**: Rejects missing, malformed, or all-zero digests so an existing property is never clobbered.
 - - **Factory-provisioned & RKP support**: Probes Keystore2 immediately at early boot on factory-provisioned devices, and only waits for `sys.boot_completed=1` / `rkpdapp` on Remote Key Provisioning (RKP) devices.
