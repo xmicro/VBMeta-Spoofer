@@ -16,7 +16,7 @@ Do not use with TEESimulator or any similar apps that already spoof verified boo
 - **Zero overlap**: Sets **only** `ro.boot.vbmeta.digest` (and `ro.boot.vbmeta.hash_alg` if empty) using `resetprop -n`—leaves all other boot/VBMeta properties (`device_state`, `verifiedbootstate`, etc.) untouched.
 - **Clean Keystore2 lifecycle**: Connects directly to `android.system.keystore2.IKeystoreService/default`, generates an ephemeral attested EC P-256 key, extracts `RootOfTrust.verifiedBootHash` (OID `1.3.6.1.4.1.11129.2.1.17` → `teeEnforced` → `[704]` → `[3]`), and immediately deletes the key via RAII.
 - **Strict validation**: Rejects missing, malformed, or all-zero digests so an existing property is never clobbered.
-- - **Factory-provisioned & RKP support**: Probes Keystore2 immediately at early boot on factory-provisioned devices, and only waits for `sys.boot_completed=1` / `rkpdapp` on Remote Key Provisioning (RKP) devices.
+- **Factory-provisioned & RKP support**: Probes Keystore2 immediately at early boot on factory-provisioned devices, and only waits for `sys.boot_completed=1` / `rkpdapp` on Remote Key Provisioning (RKP) devices.
 - **Optional fallback**: If your hardware TEE is broken, place a 64- or 128-character hex hash in `/data/adb/boot_hash`.
 
 ## Requirements
